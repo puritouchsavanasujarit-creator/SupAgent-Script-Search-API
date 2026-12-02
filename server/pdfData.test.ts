@@ -215,18 +215,19 @@ describe('calculateShippingQuote — Inter Express 450 บาทต่อชิ�
     assert.equal(quote.shipping_fee, 900);
   });
 });
+describe('calculateShippingQuote — ETA ตามเวลาตัดรอบ (Asia/Bangkok)', () => {
+  /** เวลาออเดอร์แบบระบุ offset เวลาไทยชัดเจน จึงไม่ขึ้นกับ timezone ของเครื่องที่รันเทสต์ */
+  const at = (hour: number, minute = 0) =>
+    `2026-12-02T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00+07:00`;
 
-describe('calculateShippingQuote — ETA ตามเวลาตัดรอบ', () => {
-  const at = (hour: number, minute = 0) => new Date(2026, 11, 2, hour, minute);
-
-  test('PMF 10:00 (ก่อน 16:30) → เช้าวันถัดไป 07:00 น.', () => {
+  test('PMF 10:00 (กลางวัน) → ETA ปกติ 2.30 - 3 ชม. ภายในวัน', () => {
     const quote = calculateShippingQuote({ brand: 'PMF', distanceKm: 5, orderTotal: 1000, orderAt: at(10) });
-    assert.equal(quote.estimated_eta, 'เช้าวันถัดไป 07:00 น.');
+    assert.equal(quote.estimated_eta, 'ภายใน 2.30 - 3 ชั่วโมงหลังชำระเงิน (ตามรอบเวลาทำการ)');
   });
 
-  test('PMF 16:29 ยังเข้ารอบก่อน 16:30 → 07:00 น.', () => {
+  test('PMF 16:29 ยังทันรอบวันนี้ → ETA ปกติ 2.30 - 3 ชม.', () => {
     const quote = calculateShippingQuote({ brand: 'PMF', distanceKm: 5, orderTotal: 1000, orderAt: at(16, 29) });
-    assert.equal(quote.estimated_eta, 'เช้าวันถัดไป 07:00 น.');
+    assert.match(quote.estimated_eta, /2\.30 - 3 ชั่วโมง/);
   });
 
   test('PMF 16:30 (ขอบ) → เช้าวันถัดไป 11:00 น.', () => {
@@ -234,7 +235,17 @@ describe('calculateShippingQuote — ETA ตามเวลาตัดรอบ
     assert.equal(quote.estimated_eta, 'เช้าวันถัดไป 11:00 น.');
   });
 
-  test('PMF 20:00 (หลัง 18:00) → เช้าวันถัดไป 10:00 - 10:30 น.', () => {
+  test('PMF 17:00 (ช่วง 16:30-18:00) → เช้าวันถัดไป 11:00 น.', () => {
+    const quote = calculateShippingQuote({ brand: 'PMF', distanceKm: 5, orderTotal: 1000, orderAt: at(17) });
+    assert.equal(quote.estimated_eta, 'เช้าวันถัดไป 11:00 น.');
+  });
+
+  test('PMF 18:00 (ขอบ) → เช้าวันถัดไป 10:00 - 10:30 น.', () => {
+    const quote = calculateShippingQuote({ brand: 'PMF', distanceKm: 5, orderTotal: 1000, orderAt: at(18) });
+    assert.equal(quote.estimated_eta, 'เช้าวันถัดไป 10:00 - 10:30 น.');
+  });
+
+  test('PMF 20:00 → เช้าวันถัดไป 10:00 - 10:30 น.', () => {
     const quote = calculateShippingQuote({ brand: 'PMF', distanceKm: 5, orderTotal: 1000, orderAt: at(20) });
     assert.equal(quote.estimated_eta, 'เช้าวันถัดไป 10:00 - 10:30 น.');
   });
@@ -249,6 +260,11 @@ describe('calculateShippingQuote — ETA ตามเวลาตัดรอบ
     assert.match(quote.estimated_eta, /3 - 4 ชั่วโมง/);
   });
 
+  test('UB 10:00 (กลางวัน) → 3 - 4 ชั่วโมงภายในวัน', () => {
+    const quote = calculateShippingQuote({ brand: 'UB', distanceKm: 10, orderTotal: 1000, orderAt: at(10) });
+    assert.match(quote.estimated_eta, /3 - 4 ชั่วโมง/);
+  });
+
   test('UB 20:00 แม้ขอส่งด่วน 2 ชม. → เลื่อนเป็นเช้าวันถัดไป 10:00 - 10:30 น.', () => {
     const quote = calculateShippingQuote({
       brand: 'UB',
@@ -259,6 +275,26 @@ describe('calculateShippingQuote — ETA ตามเวลาตัดรอบ
     });
     assert.equal(quote.estimated_eta, 'เช้าวันถัดไป 10:00 - 10:30 น.');
     assert.equal(quote.shipping_fee, 200);
+  });
+
+  test('ตัดรอบด้วยเวลาไทย ไม่ใช่ UTC ของเครื่อง: 13:00Z = 20:00 ไทย → เช้าวันถัดไป', () => {
+    const quote = calculateShippingQuote({
+      brand: 'PMF',
+      distanceKm: 5,
+      orderTotal: 1000,
+      orderAt: '2026-12-02T13:00:00Z',
+    });
+    assert.equal(quote.estimated_eta, 'เช้าวันถัดไป 10:00 - 10:30 น.');
+  });
+
+  test('ตัดรอบด้วยเวลาไทย: 03:00Z = 10:00 ไทย → ยังได้ ETA ปกติ', () => {
+    const quote = calculateShippingQuote({
+      brand: 'PMF',
+      distanceKm: 5,
+      orderTotal: 1000,
+      orderAt: '2026-12-02T03:00:00Z',
+    });
+    assert.match(quote.estimated_eta, /2\.30 - 3 ชั่วโมง/);
   });
 
   test('Inter Express (เกิน 60 กม.) ไม่ขึ้นกับเวลาตัดรอบ → 2 - 3 วัน', () => {

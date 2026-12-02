@@ -529,19 +529,35 @@ export const PDF_SUPPLEMENTAL_SCRIPTS: ScriptRecord[] = [
   },
 ];
 
+const BANGKOK_CLOCK = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Bangkok',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
+/** เวลาเป็นนาทีของวันตามเวลาไทย ไม่ขึ้นกับ timezone ของเครื่องที่รัน */
+function bangkokMinutesOfDay(date: Date): number {
+  const parts = BANGKOK_CLOCK.formatToParts(date);
+  const hour = Number(parts.find((part) => part.type === 'hour')?.value ?? '0');
+  const minute = Number(parts.find((part) => part.type === 'minute')?.value ?? '0');
+  return ((hour % 24) * 60 + minute) % (24 * 60);
+}
+
 /**
- * เงื่อนไขเวลาตัดรอบจากเอกสารต้นทาง:
- * - สั่งก่อน 16:30 → จัดส่งเช้าวันถัดไป 07:00 น.
- * - ออเดอร์หลัง 17:30 → เริ่มส่ง 11:00 น. (ใช้กับช่วง 16:30–18:00)
- * - สั่ง 18:00–22:00 → จัดส่งเช้าวันถัดไป 10:00–10:30 น.
+ * เงื่อนไขเวลาตัดรอบจากเอกสารต้นทาง (เวลาไทย):
+ * - ก่อน 16:30 → ยังทันรอบวันนี้ ใช้ ETA ปกติ (PMF 2.30–3 ชม. / UB 3–4 ชม.)
+ * - 16:30–18:00 → ออเดอร์หลังรอบ ออกเช้าวันถัดไป 11:00 น.
+ * - 18:00–22:00 → ออกเช้าวันถัดไป 10:00–10:30 น.
+ * คืน null เมื่อยังไม่ต้องเลื่อนรอบ
  */
 function resolveCutoffEta(orderAt: Date | string | undefined): string | null {
   if (!orderAt) return null;
   const date = orderAt instanceof Date ? orderAt : new Date(orderAt);
   if (Number.isNaN(date.getTime())) return null;
 
-  const minutes = date.getHours() * 60 + date.getMinutes();
-  if (minutes < 16 * 60 + 30) return 'เช้าวันถัดไป 07:00 น.';
+  const minutes = bangkokMinutesOfDay(date);
+  if (minutes < 16 * 60 + 30) return null;
   if (minutes < 18 * 60) return 'เช้าวันถัดไป 11:00 น.';
   return 'เช้าวันถัดไป 10:00 - 10:30 น.';
 }
