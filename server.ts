@@ -5,6 +5,7 @@ import path from 'path';
 import {
   BRAND_PROFILES,
   HOSPITAL_RULES,
+  calculateOrderSummary,
   calculateShippingQuote,
 } from './server/pdfData.ts';
 import { ScriptDatabase } from './server/scriptDb.ts';
@@ -203,6 +204,34 @@ async function createApp() {
     });
 
     res.json(quote);
+  });
+
+  // สรุปยอดชำระ: ยอดสินค้า - โปรสมาชิกครั้งแรก + ค่าส่ง + ค่าธรรมเนียมบัตรเครดิต
+  app.get('/api/orders/summary', (req: Request, res: Response) => {
+    const productTotal = Number(req.query.productTotal);
+    if (!Number.isFinite(productTotal) || productTotal < 0) {
+      res.status(400).json({ error: 'productTotal ต้องเป็นตัวเลข 0 ขึ้นไป' });
+      return;
+    }
+
+    const distanceKm = Number(req.query.distanceKm ?? 0);
+    if (!Number.isFinite(distanceKm) || distanceKm < 0) {
+      res.status(400).json({ error: 'distanceKm ต้องเป็นตัวเลข 0 ขึ้นไป' });
+      return;
+    }
+
+    const summary = calculateOrderSummary({
+      brand: req.query.brand === 'UB' ? 'UB' : 'PMF',
+      productTotal,
+      distanceKm,
+      quantity: Number(req.query.quantity ?? 1),
+      express2h: req.query.express2h === 'true',
+      paymentMethod: req.query.paymentMethod === 'credit_card' ? 'credit_card' : 'transfer',
+      firstTimeMember: req.query.firstTimeMember === 'true',
+      orderAt: typeof req.query.orderAt === 'string' ? req.query.orderAt : undefined,
+    });
+
+    res.json(summary);
   });
 
   // Brand Profiles (PMF & UB)

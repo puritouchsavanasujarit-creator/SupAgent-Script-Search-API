@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import { calculateShippingQuote } from './pdfData.ts';
+import { calculateOrderSummary, calculateShippingQuote } from './pdfData.ts';
 
 type GoldenCase = {
   name: string;
@@ -310,5 +310,159 @@ describe('calculateShippingQuote — ETA ตามเวลาตัดรอบ
       orderAt: 'not-a-date',
     });
     assert.match(quote.estimated_eta, /2\.30 - 3 ชั่วโมง/);
+  });
+});
+
+describe('calculateOrderSummary — สรุปยอดชำระ', () => {
+  test('ตัวอย่างใน PDF: UB 1,150 + บัตรเครดิต 3% + ค่าส่ง 200 = 1,384.5', () => {
+    const summary = calculateOrderSummary({
+      brand: 'UB',
+      productTotal: 1150,
+      distanceKm: 35, // 31–40 กม. = 200 บาท
+      paymentMethod: 'credit_card',
+    });
+
+    assert.equal(summary.shipping_fee, 200);
+    assert.equal(summary.credit_card_fee, 34.5);
+    assert.equal(summary.total, 1384.5);
+    assert.match(summary.breakdown.join(' | '), /ยอดชำระรวม 1,384.5 บาท/);
+  });
+
+  test('ค่าธรรมเนียมบัตรคิดเฉพาะยอดสินค้า ไม่รวมค่าส่ง', () => {
+    const summary = calculateOrderSummary({
+      brand: 'UB',
+      productTotal: 1000,
+      distanceKm: 35, // 31–40 กม. = 200 บาท (UB ส่งฟรีเฉพาะ ≤30 กม.)
+      paymentMethod: 'credit_card',
+    });
+
+    assert.equal(summary.shipping_fee, 200);
+    assert.equal(summary.credit_card_fee, 30); // 3% ของ 1,000 ไม่ใช่ 3% ของ 1,200
+    assert.equal(summary.total, 1230);
+  });
+
+  test('PMF ไม่มีค่าธรรมเนียมบัตรเครดิต', () => {
+    const summary = calculateOrderSummary({
+      brand: 'PMF',
+      productTotal: 2000,
+      distanceKm: 5,
+      paymentMethod: 'credit_card',
+    });
+
+    assert.equal(summary.credit_card_fee, 0);
+    assert.equal(summary.shipping_fee, 0);
+    assert.equal(summary.total, 2000);
+  });
+
+  test('โอนเงินไม่คิดค่าธรรมเนียมบัตร', () => {
+    const summary = calculateOrderSummary({ brand: 'UB', productTotal: 1150, distanceKm: 35 });
+    assert.equal(summary.payment_method, 'transfer');
+    assert.equal(summary.credit_card_fee, 0);
+    assert.equal(summary.total, 1350);
+  });
+
+  test('โปรสมาชิกครั้งแรก PMF: 1,000→50 / 1,500→100 / 2,000→150 / 999→0', () => {
+    const cases: Array<[number, number]> = [
+      [999, 0],
+      [1000, 50],
+      [1499, 50],
+      [1500, 100],
+      [1999, 100],
+      [2000, 150],
+      [5000, 150],
+    ];
+    for (const [productTotal, expectedDiscount] of cases) {
+      const summary = calculateOrderSummary({
+        brand: 'PMF',
+        productTotal,
+        distanceKm: 0,
+        express2h: false,
+        firstTimeMember: true,
+      });
+      assert.equal(summary.first_time_member_discount, expectedDiscount, `ยอด ${productTotal}`);
+    }
+  });
+
+  test('โปรสมาชิกครั้งแรก UB: 1,290→100 / 1,289→0', () => {
+    const at1290 = calculateOrderSummary({ brand: 'UB', productTotal: 1290, distanceKm: 5, firstTimeMember: true });
+    const at1289 = calculateOrderSummary({ brand: 'UB', productTotal: 1289, distanceKm: 5, firstTimeMember: true });
+
+    assert.equal(at1290.first_time_member_discount, 100);
+    assert.equal(at1289.first_time_member_discount, 0);
+  });
+
+  test('ไม่ใช่สมาชิกครั้งแรก (firstTimeMember ไม่ได้ส่ง) → ไม่มีส่วนลด', () => {
+    const summary = calculateOrderSummary({ brand: 'PMF', productTotal: 2500, distanceKm: 5 });
+    assert.equal(summary.first_time_member_discount, 0);
+    assert.equal(summary.total, 2500);
+  });
+
+  test('ส่วนลดหักจากยอดสินค้า และค่าธรรมเนียมบัตรคิดจากยอดหลังหักส่วนลด', () => {
+    const summary = calculateOrderSummary({
+      brand: 'UB',
+      productTotal: 1290,
+      distanceKm: 5,
+      paymentMethod: 'credit_card',
+      firstTimeMember: true,
+    });
+
+    assert.equal(summary.first_time_member_discount, 100);
+    assert.equal(summary.discounted_product_total, 1190);
+    assert.equal(summary.credit_card_fee, 35.7); // 3% ของ 1,190
+    assert.equal(summary.total, 1225.7);
+  });
+
+  test('เกณฑ์ส่งฟรีคิดจากยอดสินค้าก่อนหักส่วนลด', () => {
+    const summary = calculateOrderSummary({
+      brand: 'PMF',
+      productTotal: 1500,
+      distanceKm: 5,
+      firstTimeMember: true,
+    });
+
+    // ยอด 1,500 ครบเกณฑ์ส่งฟรี และได้ส่วนลด 100 → จ่าย 1,400
+    assert.equal(summary.first_time_member_discount, 100);
+    assert.equal(summary.shipping_fee, 0);
+    assert.equal(summary.total, 1400);
+  });
+
+  test('ส่งต่อจำนวนชิ้นให้ค่าส่ง Inter Express (100 กม. 2 ชิ้น = 900)', () => {
+    const summary = calculateOrderSummary({ brand: 'PMF', productTotal: 3000, distanceKm: 100, quantity: 2 });
+    assert.equal(summary.shipping_fee, 900);
+    assert.equal(summary.total, 3900);
+  });
+
+  test('ยอดติดลบ/NaN ถือเป็น 0 และยอดรวมไม่ติดลบ', () => {
+    for (const productTotal of [-500, Number.NaN]) {
+      const summary = calculateOrderSummary({ brand: 'UB', productTotal, distanceKm: 5, paymentMethod: 'credit_card' });
+      assert.equal(summary.product_total, 0);
+      assert.ok(summary.total >= 0);
+    }
+  });
+
+  test('ยอดรวม = ยอดหลังหักส่วนลด + ค่าส่ง + ค่าธรรมเนียมบัตร เสมอ', () => {
+    for (const brand of ['PMF', 'UB'] as const) {
+      for (const productTotal of [0, 999, 1290, 1500, 2000, 3500]) {
+        for (const distanceKm of [0, 10, 20, 35, 100]) {
+          for (const paymentMethod of ['transfer', 'credit_card'] as const) {
+            const summary = calculateOrderSummary({
+              brand,
+              productTotal,
+              distanceKm,
+              paymentMethod,
+              firstTimeMember: true,
+            });
+            assert.equal(
+              summary.total,
+              Math.round(
+                (summary.discounted_product_total + summary.shipping_fee + summary.credit_card_fee) * 100,
+              ) / 100,
+              `${brand} ${productTotal} บาท ${distanceKm} กม. ${paymentMethod}`,
+            );
+            assert.ok(summary.breakdown.length >= 2);
+          }
+        }
+      }
+    }
   });
 });

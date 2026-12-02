@@ -748,3 +748,107 @@ export function calculateShippingQuote(params: {
       'ระยะทางเกิน 40 กม. ทางร้านจัดส่งผ่านรถเย็น Inter Express ถึงปลายทางไม่เกิน 2 วันหลังจัดส่ง ค่าจัดส่ง 200 บาทค่ะ (หากต้องการให้ส่งภายในวัน ค่าจัดส่ง 400 บาทค่ะ)',
   };
 }
+
+export interface OrderSummary {
+  brand: 'PMF' | 'UB';
+  payment_method: 'transfer' | 'credit_card';
+  product_total: number;
+  first_time_member_discount: number;
+  discounted_product_total: number;
+  shipping_fee: number;
+  credit_card_fee: number;
+  total: number;
+  free_shipping_applied: boolean;
+  estimated_eta: string;
+  breakdown: string[];
+}
+
+const round2 = (value: number): number => Math.round((value + Number.EPSILON) * 100) / 100;
+const money = (value: number): string =>
+  value.toLocaleString('th-TH', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+
+/**
+ * โปรสมาชิกครั้งแรกตามเอกสารต้นทาง (คิดจากยอดสินค้า ไม่รวมค่าจัดส่ง)
+ * - PMF: ครบ 2,000 ลด 150 / ครบ 1,500 ลด 100 / ครบ 1,000 ลด 50
+ * - UB: ลด 100 เมื่อยอดขั้นต่ำ 1,290 บาท
+ */
+function firstTimeMemberDiscount(brand: 'PMF' | 'UB', productTotal: number): number {
+  if (brand === 'UB') return productTotal >= 1290 ? 100 : 0;
+  if (productTotal >= 2000) return 150;
+  if (productTotal >= 1500) return 100;
+  if (productTotal >= 1000) return 50;
+  return 0;
+}
+
+/**
+ * สรุปยอดชำระ = ยอดสินค้า - โปรสมาชิกครั้งแรก + ค่าจัดส่ง + ค่าธรรมเนียมบัตรเครดิต
+ *
+ * ข้อตกลงที่ยึดตามเอกสาร:
+ * - ค่าธรรมเนียมบัตร 3% เฉพาะ UB และคิดจากยอดสินค้า (ไม่รวมค่าจัดส่ง) ตามตัวอย่างใน PDF
+ *   (1,150 + 34.50 + 200 = 1,384.5)
+ * - ค่าธรรมเนียมคิดจากยอดสินค้าหลังหักส่วนลดสมาชิกแล้ว (ยอดที่ลูกค้าจ่ายจริง)
+ * - เกณฑ์ส่งฟรีคิดจากยอดสินค้าก่อนหักส่วนลด (เอกสารเขียนว่า "ยอดสั่งซื้อ")
+ */
+export function calculateOrderSummary(params: {
+  brand: 'PMF' | 'UB';
+  productTotal: number;
+  distanceKm: number;
+  quantity?: number;
+  express2h?: boolean;
+  orderAt?: Date | string;
+  paymentMethod?: 'transfer' | 'credit_card';
+  firstTimeMember?: boolean;
+}): OrderSummary {
+  const brand = params.brand === 'UB' ? 'UB' : 'PMF';
+  const productTotal = round2(Math.max(0, Number.isFinite(params.productTotal) ? params.productTotal : 0));
+  const paymentMethod = params.paymentMethod === 'credit_card' ? 'credit_card' : 'transfer';
+
+  const discount = params.firstTimeMember ? firstTimeMemberDiscount(brand, productTotal) : 0;
+  const discountedProductTotal = round2(Math.max(0, productTotal - discount));
+
+  const quote = calculateShippingQuote({
+    brand,
+    distanceKm: params.distanceKm,
+    orderTotal: productTotal,
+    express2h: params.express2h,
+    quantity: params.quantity,
+    orderAt: params.orderAt,
+  });
+
+  // UB เก็บค่าธรรมเนียมบัตรเครดิต 3%, PMF 0% — คิดเฉพาะยอดสินค้า
+  const creditCardFee =
+    paymentMethod === 'credit_card' && brand === 'UB' ? round2(discountedProductTotal * 0.03) : 0;
+  const total = round2(discountedProductTotal + quote.shipping_fee + creditCardFee);
+
+  const breakdown: string[] = [`ยอดสินค้า ${money(productTotal)} บาท`];
+  if (discount > 0) {
+    breakdown.push(`ส่วนลดสมาชิกครั้งแรก ${money(discount)} บาท`);
+  }
+  if (paymentMethod === 'credit_card') {
+    breakdown.push(
+      creditCardFee > 0
+        ? `ค่าธรรมเนียมบัตรเครดิต 3% = ${money(creditCardFee)} บาท (คิดจากยอดสินค้า ไม่รวมค่าจัดส่ง)`
+        : 'ค่าธรรมเนียมบัตรเครดิต 0 บาท (PMF ไม่มีค่าธรรมเนียม)',
+    );
+  }
+  breakdown.push(
+    quote.shipping_fee === 0
+      ? 'ค่าจัดส่ง 0 บาท (ส่งฟรี)'
+      : `ค่าจัดส่ง ${money(quote.shipping_fee)} บาท`,
+  );
+  breakdown.push(`ยอดชำระรวม ${money(total)} บาท`);
+
+  return {
+    brand,
+    payment_method: paymentMethod,
+    product_total: productTotal,
+    first_time_member_discount: discount,
+    discounted_product_total: discountedProductTotal,
+    shipping_fee: quote.shipping_fee,
+    credit_card_fee: creditCardFee,
+    total,
+    free_shipping_applied: quote.free_shipping_applied,
+    estimated_eta: quote.estimated_eta,
+    breakdown,
+  };
+}
