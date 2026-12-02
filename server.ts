@@ -10,6 +10,7 @@ import {
 import { ScriptDatabase } from './server/scriptDb.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
+const HOST = process.env.HOST || '127.0.0.1';
 const GOOGLE_CALENDAR_API = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
 const EVENT_ID_RE = /^[a-zA-Z0-9_-]{4,128}$/;
 
@@ -400,8 +401,8 @@ async function createApp() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`SupAgent Script API server listening on http://0.0.0.0:${PORT}`);
+  app.listen(PORT, HOST, () => {
+    console.log(`SupAgent Script API server listening on http://${HOST}:${PORT}`);
   });
 }
 
