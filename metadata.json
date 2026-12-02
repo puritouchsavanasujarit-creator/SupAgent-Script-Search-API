@@ -1,0 +1,6 @@
+{
+  "name": "SupAgent Script Search & API",
+  "description": "Searchable customer support script database, REST API portal, shipping & hospital delivery rules, and Google Calendar scheduling for SupAgent.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
