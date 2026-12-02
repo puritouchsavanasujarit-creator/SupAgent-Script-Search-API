@@ -590,7 +590,8 @@ export function calculateShippingQuote(params: {
         express_2h: false,
         channel: 'รถจักรยานยนต์ (ระยะทาง 25–60 กม.)',
         shipping_fee: fee,
-        free_shipping_applied: freeBase,
+        // ชื่อฟิลด์สื่อถึง "ส่งฟรีจริง" จึงเป็น true เฉพาะเมื่อไม่มีส่วนเกินกิโลเมตรให้เก็บ
+        free_shipping_applied: fee === 0,
         estimated_eta: 'ภายในวัน (ตรวจสอบรอบจัดส่งกับ Operation)',
         explanation: freeBase
           ? `ยอดครบ 4,000 บาท ฟรีค่าส่งพื้นฐาน 159 บาท คิดเฉพาะระยะทางเกิน 25 กม. (${extraKm} กม. × 10 บาท = ${fee} บาท)`
@@ -668,18 +669,37 @@ export function calculateShippingQuote(params: {
     };
   }
 
+  // เกิน 60 กม. = ต่างจังหวัดไกล → Inter Express 450 บาทต่อชิ้น ตามเอกสารต้นทาง
+  if (distance > 60) {
+    return {
+      brand,
+      distance_km: distance,
+      order_total: total,
+      express_2h: false,
+      channel: 'UB รถเย็น Inter Express (เกิน 60 กม. / ต่างจังหวัด)',
+      shipping_fee: 450,
+      free_shipping_applied: false,
+      estimated_eta: 'ถึงปลายทางไม่เกิน 2 วันหลังทางร้านจัดส่ง',
+      explanation:
+        'ระยะทางเกิน 60 กม. (ต่างจังหวัด) ส่งผ่านรถห้องเย็น Inter Express ค่าจัดส่ง 450 บาทต่อชิ้น',
+      customer_script:
+        'ระยะทางเกิน 60 กม. ทางร้านจัดส่งผ่านรถเย็น Inter Express ถึงปลายทางไม่เกิน 2 วันหลังจัดส่ง ค่าจัดส่ง 450 บาทต่อชิ้นค่ะ',
+    };
+  }
+
+  // 40.1–60 กม. ที่ไม่ได้ขอส่งภายในวัน → Inter Express 200 บาท
   return {
     brand,
     distance_km: distance,
     order_total: total,
     express_2h: false,
-    channel: 'UB รถเย็น Inter Express (เกิน 40.1 กม.)',
+    channel: 'UB รถเย็น Inter Express (40.1–60 กม.)',
     shipping_fee: 200,
     free_shipping_applied: false,
-    estimated_eta: 'ถึงปลายทางไม่เกิน 2 วันหลังทางร้านจัดส่ง (ต่างจังหวัดไกล 450 บาท)',
+    estimated_eta: 'ถึงปลายทางไม่เกิน 2 วันหลังทางร้านจัดส่ง',
     explanation:
-      'เกิน 40.1 กม. ส่งผ่าน Inter Express ค่าจัดส่ง 200 บาท (ต่างจังหวัดไกล 450 บาท; หาก 40.1–60 กม. ส่งภายในวัน 400 บาท)',
+      'ระยะทาง 40.1–60 กม. ส่งผ่าน Inter Express ค่าจัดส่ง 200 บาท (หากต้องการส่งภายในวัน คิด 400 บาท)',
     customer_script:
-      'ระยะทางเกิน 40 กม. ทางร้านจัดส่งผ่านรถเย็น Inter Express ถึงปลายทางไม่เกิน 2 วันหลังจัดส่ง ค่าจัดส่งเริ่มต้น 200 บาทค่ะ (ต่างจังหวัด 450 บาท)',
+      'ระยะทางเกิน 40 กม. ทางร้านจัดส่งผ่านรถเย็น Inter Express ถึงปลายทางไม่เกิน 2 วันหลังจัดส่ง ค่าจัดส่ง 200 บาทค่ะ (หากต้องการให้ส่งภายในวัน ค่าจัดส่ง 400 บาทค่ะ)',
   };
 }

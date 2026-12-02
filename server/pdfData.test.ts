@@ -6,7 +6,7 @@
  *        · เกิน 25 กม. กม. ละ 10 บาท + 159 บาท (เอกสารยกตัวอย่าง 30 กม. = 209 บาท)
  *        · เกิน 60 กม. รถห้องเย็น Inter Express 450 บาท/ชิ้น
  *   UB:  ส่งฟรีไม่เกิน 30 กม. · 31-40 กม. 200 บาท · ด่วนภายใน 2 ชม. เพิ่ม 200 บาท
- *        · เกิน 40.1 กม. Inter Express 200 บาท
+ *        · 40.1-60 กม. Inter Express 200 บาท · เกิน 60 กม. (ต่างจังหวัด) 450 บาท
  */
 
 import assert from 'node:assert/strict';
@@ -40,7 +40,7 @@ const GOLDEN_CASES: GoldenCase[] = [
   // ── PMF: เกิน 25 กม. = 159 + กม.ละ 10 (ปัดขึ้นเป็นกิโลเมตรเต็ม) ──
   { name: 'PMF 25.5 กม. → 169 (ปัดขึ้น 1 กม.)', brand: 'PMF', distanceKm: 25.5, orderTotal: 2000, expectFee: 169, expectFree: false },
   { name: 'PMF 30 กม. ยอด 2,000 บาท → 209 (ตัวอย่างในเอกสาร)', brand: 'PMF', distanceKm: 30, orderTotal: 2000, expectFee: 209, expectFree: false },
-  { name: 'PMF 30 กม. ยอด 4,000 บาท → 50 (ฟรี 159 คิดเฉพาะส่วนเกิน)', brand: 'PMF', distanceKm: 30, orderTotal: 4000, expectFee: 50, expectFree: true },
+  { name: 'PMF 30 กม. ยอด 4,000 บาท → 50 (ฟรีเฉพาะ 159 ยังมีส่วนเกิน จึงไม่นับเป็นส่งฟรี)', brand: 'PMF', distanceKm: 30, orderTotal: 4000, expectFee: 50, expectFree: false },
   { name: 'PMF 60 กม. (ขอบบนมอเตอร์ไซค์) → 509', brand: 'PMF', distanceKm: 60, orderTotal: 1000, expectFee: 509, expectFree: false },
 
   // ── PMF: เกิน 60 กม. → Inter Express 450 (ไม่สนยอด) ───────────
@@ -84,24 +84,32 @@ const GOLDEN_CASES: GoldenCase[] = [
     expectChannelIncludes: 'Inter Express',
   },
   {
-    name: 'UB 61 กม. ขอส่งภายในวัน → 200 Inter Express (ด่วนใช้ได้ถึง 60 กม.)',
+    name: 'UB 60 กม. (ขอบบนที่ยังส่งภายในวันได้) + ด่วน → 400',
     brand: 'UB',
-    distanceKm: 61,
+    distanceKm: 60,
     orderTotal: 1000,
     express2h: true,
-    expectFee: 200,
+    expectFee: 400,
     expectFree: false,
-    expectExpress2h: false,
+    expectExpress2h: true,
+  },
+
+  // ── UB: เกิน 60 กม. = ต่างจังหวัด Inter Express 450 ──────────
+  {
+    name: 'UB 60.1 กม. ไม่ขอส่งภายในวัน → 450 Inter Express',
+    brand: 'UB',
+    distanceKm: 60.1,
+    orderTotal: 1000,
+    expectFee: 450,
+    expectFree: false,
     expectChannelIncludes: 'Inter Express',
   },
   {
-    // เอกสารระบุ "ต่างจังหวัดไกล 450 บาท" แต่โค้ดปัจจุบันคิด 200 บาทในเส้นทางนี้
-    // ล็อกพฤติกรรมจริงไว้ เพื่อให้การเปลี่ยนนโยบายในอนาคตเป็นการแก้ที่รู้ตัว
-    name: 'UB 200 กม. → 200 ตามโค้ดปัจจุบัน (ยังไม่คิดเรตต่างจังหวัด 450)',
+    name: 'UB 200 กม. → 450 (เรตต่างจังหวัดตามเอกสาร)',
     brand: 'UB',
     distanceKm: 200,
     orderTotal: 1000,
-    expectFee: 200,
+    expectFee: 450,
     expectFree: false,
     expectChannelIncludes: 'Inter Express',
   },
@@ -165,14 +173,11 @@ describe('calculateShippingQuote — เคสขอบของ input', () => {
               Number.isFinite(quote.shipping_fee) && quote.shipping_fee >= 0,
               `ค่าส่งไม่ถูกต้อง: ${label} → ${quote.shipping_fee}`,
             );
-            // หมายเหตุ: PMF เกิน 25 กม. ที่ยอดครบ 4,000 จะได้ธงฟรี = true แต่ยังคิดส่วนเกินกิโลเมตร
-            // (ฟรีเฉพาะค่าพื้นฐาน 159) จึงตรวจได้แค่ว่า ค่าส่ง 0 ต้องมีธงฟรี และธง false ต้องมีค่าส่ง
-            if (quote.shipping_fee === 0) {
-              assert.ok(quote.free_shipping_applied, `ค่าส่ง 0 แต่ธงไม่ฟรี: ${label}`);
-            }
-            if (!quote.free_shipping_applied) {
-              assert.ok(quote.shipping_fee > 0, `ธงไม่ฟรีแต่ค่าส่ง 0: ${label}`);
-            }
+            assert.equal(
+              quote.free_shipping_applied,
+              quote.shipping_fee === 0,
+              `ธงส่งฟรีต้องตรงกับค่าส่ง: ${label}`,
+            );
             assert.ok(quote.customer_script && quote.explanation && quote.estimated_eta, `ข้อความไม่ครบ: ${label}`);
           }
         }
