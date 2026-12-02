@@ -529,16 +529,44 @@ export const PDF_SUPPLEMENTAL_SCRIPTS: ScriptRecord[] = [
   },
 ];
 
+/**
+ * เงื่อนไขเวลาตัดรอบจากเอกสารต้นทาง:
+ * - สั่งก่อน 16:30 → จัดส่งเช้าวันถัดไป 07:00 น.
+ * - ออเดอร์หลัง 17:30 → เริ่มส่ง 11:00 น. (ใช้กับช่วง 16:30–18:00)
+ * - สั่ง 18:00–22:00 → จัดส่งเช้าวันถัดไป 10:00–10:30 น.
+ */
+function resolveCutoffEta(orderAt: Date | string | undefined): string | null {
+  if (!orderAt) return null;
+  const date = orderAt instanceof Date ? orderAt : new Date(orderAt);
+  if (Number.isNaN(date.getTime())) return null;
+
+  const minutes = date.getHours() * 60 + date.getMinutes();
+  if (minutes < 16 * 60 + 30) return 'เช้าวันถัดไป 07:00 น.';
+  if (minutes < 18 * 60) return 'เช้าวันถัดไป 11:00 น.';
+  return 'เช้าวันถัดไป 10:00 - 10:30 น.';
+}
+
 export function calculateShippingQuote(params: {
   brand: 'PMF' | 'UB';
   distanceKm: number;
   orderTotal: number;
   express2h?: boolean;
+  /** จำนวนชิ้น (เรต Inter Express 450 บาทคิดต่อชิ้น) */
+  quantity?: number;
+  /** เวลาที่ลูกค้าสั่ง ใช้ตัดสินรอบจัดส่ง */
+  orderAt?: Date | string;
 }): ShippingQuote {
   const brand = params.brand === 'UB' ? 'UB' : 'PMF';
   const distance = Math.max(0, Number.isFinite(params.distanceKm) ? params.distanceKm : 0);
   const total = Math.max(0, Number.isFinite(params.orderTotal) ? params.orderTotal : 0);
   const express2h = Boolean(params.express2h);
+  const quantity = Math.max(
+    1,
+    Math.floor(Number.isFinite(params.quantity) ? Number(params.quantity) : 1),
+  );
+  const cutoffEta = resolveCutoffEta(params.orderAt);
+  const interExpressFee = 450 * quantity;
+  const interExpressFeeText = interExpressFee.toLocaleString('th-TH');
 
   if (brand === 'PMF') {
     if (distance <= 10) {
@@ -552,7 +580,7 @@ export function calculateShippingQuote(params: {
         channel: 'รถจักรยานยนต์ (จัดส่งภายในวัน)',
         shipping_fee: fee,
         free_shipping_applied: free,
-        estimated_eta: 'ภายใน 2.30 - 3 ชั่วโมงหลังชำระเงิน (ตามรอบเวลาทำการ)',
+        estimated_eta: cutoffEta ?? 'ภายใน 2.30 - 3 ชั่วโมงหลังชำระเงิน (ตามรอบเวลาทำการ)',
         explanation: free
           ? 'ระยะทาง 1–10 กม. ยอดครบ 1,500 บาท จัดส่งฟรี'
           : 'ระยะทาง 1–10 กม. ยอดไม่ถึง 1,500 บาท ค่าจัดส่ง 59 บาท',
@@ -571,7 +599,7 @@ export function calculateShippingQuote(params: {
         channel: 'รถจักรยานยนต์ (จัดส่งภายในวัน)',
         shipping_fee: fee,
         free_shipping_applied: free,
-        estimated_eta: 'ภายใน 2.30 - 3 ชั่วโมงหลังชำระเงิน',
+        estimated_eta: cutoffEta ?? 'ภายใน 2.30 - 3 ชั่วโมงหลังชำระเงิน',
         explanation: free
           ? 'ระยะทาง 11–25 กม. ยอดครบ 4,000 บาท จัดส่งฟรี'
           : 'ระยะทาง 11–25 กม. ยอดไม่ถึง 4,000 บาท ค่าจัดส่ง 159 บาท',
@@ -592,7 +620,7 @@ export function calculateShippingQuote(params: {
         shipping_fee: fee,
         // ชื่อฟิลด์สื่อถึง "ส่งฟรีจริง" จึงเป็น true เฉพาะเมื่อไม่มีส่วนเกินกิโลเมตรให้เก็บ
         free_shipping_applied: fee === 0,
-        estimated_eta: 'ภายในวัน (ตรวจสอบรอบจัดส่งกับ Operation)',
+        estimated_eta: cutoffEta ?? 'ภายในวัน (ตรวจสอบรอบจัดส่งกับ Operation)',
         explanation: freeBase
           ? `ยอดครบ 4,000 บาท ฟรีค่าส่งพื้นฐาน 159 บาท คิดเฉพาะระยะทางเกิน 25 กม. (${extraKm} กม. × 10 บาท = ${fee} บาท)`
           : `ค่าส่งพื้นฐาน 159 บาท + ระยะทางเกิน 25 กม. (${extraKm} กม. × 10 บาท) = ${fee} บาท`,
@@ -606,12 +634,11 @@ export function calculateShippingQuote(params: {
       order_total: total,
       express_2h: false,
       channel: 'รถห้องเย็น Inter Express / ขนส่งต่างจังหวัด',
-      shipping_fee: 450,
+      shipping_fee: interExpressFee,
       free_shipping_applied: false,
       estimated_eta: '2 - 3 วันหลังจากทางร้านส่งมอบให้ขนส่ง (ไม่สามารถกำหนดเวลาได้)',
-      explanation: 'ระยะทางเกิน 60 กม. / ต่างจังหวัด จัดส่งรถห้องเย็น Inter Express ค่าขนส่ง 450 บาทต่อชิ้น',
-      customer_script:
-        'ทางร้านจัดส่งถึงที่หมายด้วยบริการรถแช่เย็น Inter Express ระยะเวลา 2-3 วันหลังจากทางร้านจัดส่งให้ขนส่ง ค่าขนส่ง 450 บาทต่อชิ้นค่ะ (ไม่สามารถกำหนดเวลาที่แน่นอนได้นะคะ)',
+      explanation: `ระยะทางเกิน 60 กม. / ต่างจังหวัด จัดส่งรถห้องเย็น Inter Express ค่าขนส่ง ${interExpressFeeText} บาท (450 บาทต่อชิ้น × ${quantity} ชิ้น)`,
+      customer_script: `ทางร้านจัดส่งถึงที่หมายด้วยบริการรถแช่เย็น Inter Express ระยะเวลา 2-3 วันหลังจากทางร้านจัดส่งให้ขนส่ง ค่าขนส่ง ${interExpressFeeText} บาท (450 บาทต่อชิ้น × ${quantity} ชิ้น) ค่ะ (ไม่สามารถกำหนดเวลาที่แน่นอนได้นะคะ)`,
     };
   }
 
@@ -626,7 +653,9 @@ export function calculateShippingQuote(params: {
       channel: express2h ? 'UB จัดส่งด่วนภายใน 2 ชม.' : 'UB จัดส่งมาตรฐาน (≤ 30 กม.)',
       shipping_fee: fee,
       free_shipping_applied: !express2h,
-      estimated_eta: express2h ? 'ด่วนภายใน 2 ชั่วโมง' : 'จัดส่งตามรอบภายในวัน',
+      estimated_eta:
+        cutoffEta ??
+        (express2h ? 'ด่วนภายใน 2 ชั่วโมง' : 'ภายใน 3 - 4 ชั่วโมงหลังชำระเงิน (ตามรอบเวลาทำการ)'),
       explanation: express2h
         ? 'ระยะทางไม่เกิน 30 กม. ส่งฟรีปกติ แต่เลือกส่งด่วนภายใน 2 ชม. คิดเพิ่ม 200 บาท'
         : 'ระยะทางไม่เกิน 30 กิโลเมตร จัดส่งฟรี',
@@ -646,7 +675,9 @@ export function calculateShippingQuote(params: {
       channel: express2h ? 'UB 31–40 กม. + ส่งด่วน 2 ชม.' : 'UB 31–40 กม.',
       shipping_fee: fee,
       free_shipping_applied: false,
-      estimated_eta: express2h ? 'ด่วนภายใน 2 ชั่วโมง' : 'จัดส่งตามรอบภายในวัน',
+      estimated_eta:
+        cutoffEta ??
+        (express2h ? 'ด่วนภายใน 2 ชั่วโมง' : 'ภายใน 3 - 4 ชั่วโมงหลังชำระเงิน (ตามรอบเวลาทำการ)'),
       explanation: express2h
         ? 'ระยะทาง 31–40 กม. ค่าส่ง 200 บาท + ส่งด่วนภายใน 2 ชม. 200 บาท = 400 บาท'
         : 'ระยะทาง 31–40 กม. ค่าจัดส่ง 200 บาท',
@@ -663,7 +694,7 @@ export function calculateShippingQuote(params: {
       channel: 'UB 40.1–60 กม. (จัดส่งภายในวัน)',
       shipping_fee: 400,
       free_shipping_applied: false,
-      estimated_eta: 'จัดส่งภายในวัน',
+      estimated_eta: cutoffEta ?? 'จัดส่งภายในวัน',
       explanation: 'ระยะทาง 40.1–60 กม. หากต้องการรับสินค้าภายในวัน ค่าจัดส่ง 400 บาท',
       customer_script: `ระยะทาง ${distance} กม. หากต้องการจัดส่งภายในวัน ค่าจัดส่งอยู่ที่ 400 บาทค่ะ`,
     };
@@ -677,13 +708,11 @@ export function calculateShippingQuote(params: {
       order_total: total,
       express_2h: false,
       channel: 'UB รถเย็น Inter Express (เกิน 60 กม. / ต่างจังหวัด)',
-      shipping_fee: 450,
+      shipping_fee: interExpressFee,
       free_shipping_applied: false,
       estimated_eta: 'ถึงปลายทางไม่เกิน 2 วันหลังทางร้านจัดส่ง',
-      explanation:
-        'ระยะทางเกิน 60 กม. (ต่างจังหวัด) ส่งผ่านรถห้องเย็น Inter Express ค่าจัดส่ง 450 บาทต่อชิ้น',
-      customer_script:
-        'ระยะทางเกิน 60 กม. ทางร้านจัดส่งผ่านรถเย็น Inter Express ถึงปลายทางไม่เกิน 2 วันหลังจัดส่ง ค่าจัดส่ง 450 บาทต่อชิ้นค่ะ',
+      explanation: `ระยะทางเกิน 60 กม. (ต่างจังหวัด) ส่งผ่านรถห้องเย็น Inter Express ค่าจัดส่ง ${interExpressFeeText} บาท (450 บาทต่อชิ้น × ${quantity} ชิ้น)`,
+      customer_script: `ระยะทางเกิน 60 กม. ทางร้านจัดส่งผ่านรถเย็น Inter Express ถึงปลายทางไม่เกิน 2 วันหลังจัดส่ง ค่าจัดส่ง ${interExpressFeeText} บาท (450 บาทต่อชิ้น × ${quantity} ชิ้น) ค่ะ`,
     };
   }
 

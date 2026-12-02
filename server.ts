@@ -190,12 +190,16 @@ async function createApp() {
     const distanceKm = Number(req.query.distanceKm ?? 5);
     const orderTotal = Number(req.query.orderTotal ?? 1000);
     const express2h = req.query.express2h === 'true';
+    const quantity = Number(req.query.quantity ?? 1);
+    const orderAt = typeof req.query.orderAt === 'string' ? req.query.orderAt : undefined;
 
     const quote = calculateShippingQuote({
       brand,
       distanceKm,
       orderTotal,
       express2h,
+      quantity,
+      orderAt,
     });
 
     res.json(quote);
