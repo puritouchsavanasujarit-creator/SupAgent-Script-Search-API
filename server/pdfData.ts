@@ -755,6 +755,7 @@ export interface OrderSummary {
   product_total: number;
   first_time_member_discount: number;
   discounted_product_total: number;
+  bow_fee: number;
   shipping_fee: number;
   credit_card_fee: number;
   total: number;
@@ -781,13 +782,17 @@ function firstTimeMemberDiscount(brand: 'PMF' | 'UB', productTotal: number): num
 }
 
 /**
- * สรุปยอดชำระ = ยอดสินค้า - โปรสมาชิกครั้งแรก + ค่าจัดส่ง + ค่าธรรมเนียมบัตรเครดิต
+ * สรุปยอดชำระ = ยอดสินค้า - โปรสมาชิกครั้งแรก + ค่าโบว์ + ค่าจัดส่ง + ค่าธรรมเนียมบัตรเครดิต
  *
  * ข้อตกลงที่ยึดตามเอกสาร:
  * - ค่าธรรมเนียมบัตร 3% เฉพาะ UB และคิดจากยอดสินค้า (ไม่รวมค่าจัดส่ง) ตามตัวอย่างใน PDF
  *   (1,150 + 34.50 + 200 = 1,384.5)
  * - ค่าธรรมเนียมคิดจากยอดสินค้าหลังหักส่วนลดสมาชิกแล้ว (ยอดที่ลูกค้าจ่ายจริง)
  * - เกณฑ์ส่งฟรีคิดจากยอดสินค้าก่อนหักส่วนลด (เอกสารเขียนว่า "ยอดสั่งซื้อ")
+ * - โบว์สีของ UB +150 บาท/ออเดอร์ (สคริปต์ขอข้อมูลจัดส่ง UB ระบุ "สีโบว์ที่ต้องการ (+150 บาท)"
+ *   และตัวอย่างสรุปยอดในสคริปต์ SA-048 คือ 990 + โบว์ 150 = 1,140) — ค่าโบว์ไม่นับเป็นยอดสินค้า
+ *   จึงไม่กระทบเกณฑ์ส่งฟรี และไม่ถูกคิดค่าธรรมเนียมบัตร 3%
+ * - การ์ดอวยพรฟรีทุกแบรนด์ ไม่มีค่าใช้จ่ายเพิ่ม
  */
 export function calculateOrderSummary(params: {
   brand: 'PMF' | 'UB';
@@ -798,6 +803,8 @@ export function calculateOrderSummary(params: {
   orderAt?: Date | string;
   paymentMethod?: 'transfer' | 'credit_card';
   firstTimeMember?: boolean;
+  /** ขอโบว์สี — UB คิดเพิ่ม 150 บาท/ออเดอร์, PMF ไม่มีค่าใช้จ่ายตามเอกสาร */
+  bow?: boolean;
 }): OrderSummary {
   const brand = params.brand === 'UB' ? 'UB' : 'PMF';
   const productTotal = round2(Math.max(0, Number.isFinite(params.productTotal) ? params.productTotal : 0));
@@ -805,6 +812,7 @@ export function calculateOrderSummary(params: {
 
   const discount = params.firstTimeMember ? firstTimeMemberDiscount(brand, productTotal) : 0;
   const discountedProductTotal = round2(Math.max(0, productTotal - discount));
+  const bowFee = params.bow === true && brand === 'UB' ? 150 : 0;
 
   const quote = calculateShippingQuote({
     brand,
@@ -818,12 +826,18 @@ export function calculateOrderSummary(params: {
   // UB เก็บค่าธรรมเนียมบัตรเครดิต 3%, PMF 0% — คิดเฉพาะยอดสินค้า
   const creditCardFee =
     paymentMethod === 'credit_card' && brand === 'UB' ? round2(discountedProductTotal * 0.03) : 0;
-  const total = round2(discountedProductTotal + quote.shipping_fee + creditCardFee);
+  const total = round2(discountedProductTotal + bowFee + quote.shipping_fee + creditCardFee);
 
   const breakdown: string[] = [`ยอดสินค้า ${money(productTotal)} บาท`];
   if (discount > 0) {
     breakdown.push(`ส่วนลดสมาชิกครั้งแรก ${money(discount)} บาท`);
   }
+  if (bowFee > 0) {
+    breakdown.push(`โบว์สี ${money(bowFee)} บาท`);
+  } else if (params.bow === true) {
+    breakdown.push('โบว์สี 0 บาท (PMF ไม่มีค่าใช้จ่ายเพิ่ม)');
+  }
+  breakdown.push('การ์ดอวยพร 0 บาท (ฟรี)');
   if (paymentMethod === 'credit_card') {
     breakdown.push(
       creditCardFee > 0
@@ -844,6 +858,7 @@ export function calculateOrderSummary(params: {
     product_total: productTotal,
     first_time_member_discount: discount,
     discounted_product_total: discountedProductTotal,
+    bow_fee: bowFee,
     shipping_fee: quote.shipping_fee,
     credit_card_fee: creditCardFee,
     total,

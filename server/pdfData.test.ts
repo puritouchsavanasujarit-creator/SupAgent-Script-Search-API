@@ -432,6 +432,49 @@ describe('calculateOrderSummary — สรุปยอดชำระ', () => {
     assert.equal(summary.total, 3900);
   });
 
+  test('โบว์ UB ตัวอย่างในสคริปต์ SA-048: 990 + โบว์ 150 = 1,140 (ส่งฟรีใน 30 กม.)', () => {
+    const summary = calculateOrderSummary({ brand: 'UB', productTotal: 990, distanceKm: 5, bow: true });
+
+    assert.equal(summary.bow_fee, 150);
+    assert.equal(summary.shipping_fee, 0);
+    assert.equal(summary.total, 1140);
+    assert.match(summary.breakdown.join(' | '), /โบว์สี 150 บาท/);
+    assert.match(summary.breakdown.join(' | '), /การ์ดอวยพร 0 บาท \(ฟรี\)/);
+  });
+
+  test('PMF ขอโบว์ได้แต่ไม่มีค่าใช้จ่ายเพิ่ม (เอกสาร UB เท่านั้นที่ +150)', () => {
+    const summary = calculateOrderSummary({ brand: 'PMF', productTotal: 1000, distanceKm: 5, bow: true });
+
+    assert.equal(summary.bow_fee, 0);
+    assert.equal(summary.total, 1000 + summary.shipping_fee);
+    assert.match(summary.breakdown.join(' | '), /โบว์สี 0 บาท/);
+  });
+
+  test('ไม่ขอโบว์ → bow_fee 0 และยอดรวมเท่าเดิม', () => {
+    const summary = calculateOrderSummary({ brand: 'UB', productTotal: 990, distanceKm: 5 });
+
+    assert.equal(summary.bow_fee, 0);
+    assert.equal(summary.total, 990);
+    assert.doesNotMatch(summary.breakdown.join(' | '), /โบว์สี/);
+  });
+
+  test('ค่าโบว์ไม่ถูกคิดค่าธรรมเนียมบัตร 3% และไม่ถูกหักส่วนลดสมาชิก', () => {
+    const summary = calculateOrderSummary({
+      brand: 'UB',
+      productTotal: 1290,
+      distanceKm: 5,
+      paymentMethod: 'credit_card',
+      firstTimeMember: true,
+      bow: true,
+    });
+
+    // 1,290 - 100 (สมาชิกครั้งแรก) + 150 (โบว์) + 0 (ส่งฟรี) + 35.7 (3% ของ 1,190)
+    assert.equal(summary.discounted_product_total, 1190);
+    assert.equal(summary.bow_fee, 150);
+    assert.equal(summary.credit_card_fee, 35.7);
+    assert.equal(summary.total, 1375.7);
+  });
+
   test('ยอดติดลบ/NaN ถือเป็น 0 และยอดรวมไม่ติดลบ', () => {
     for (const productTotal of [-500, Number.NaN]) {
       const summary = calculateOrderSummary({ brand: 'UB', productTotal, distanceKm: 5, paymentMethod: 'credit_card' });
@@ -445,21 +488,28 @@ describe('calculateOrderSummary — สรุปยอดชำระ', () => {
       for (const productTotal of [0, 999, 1290, 1500, 2000, 3500]) {
         for (const distanceKm of [0, 10, 20, 35, 100]) {
           for (const paymentMethod of ['transfer', 'credit_card'] as const) {
-            const summary = calculateOrderSummary({
-              brand,
-              productTotal,
-              distanceKm,
-              paymentMethod,
-              firstTimeMember: true,
-            });
-            assert.equal(
-              summary.total,
-              Math.round(
-                (summary.discounted_product_total + summary.shipping_fee + summary.credit_card_fee) * 100,
-              ) / 100,
-              `${brand} ${productTotal} บาท ${distanceKm} กม. ${paymentMethod}`,
-            );
-            assert.ok(summary.breakdown.length >= 2);
+            for (const bow of [false, true]) {
+              const summary = calculateOrderSummary({
+                brand,
+                productTotal,
+                distanceKm,
+                paymentMethod,
+                firstTimeMember: true,
+                bow,
+              });
+              assert.equal(
+                summary.total,
+                Math.round(
+                  (summary.discounted_product_total +
+                    summary.bow_fee +
+                    summary.shipping_fee +
+                    summary.credit_card_fee) *
+                    100,
+                ) / 100,
+                `${brand} ${productTotal} บาท ${distanceKm} กม. ${paymentMethod} bow=${bow}`,
+              );
+              assert.ok(summary.breakdown.length >= 2);
+            }
           }
         }
       }

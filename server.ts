@@ -206,7 +206,7 @@ async function createApp() {
     res.json(quote);
   });
 
-  // สรุปยอดชำระ: ยอดสินค้า - โปรสมาชิกครั้งแรก + ค่าส่ง + ค่าธรรมเนียมบัตรเครดิต
+  // สรุปยอดชำระ: ยอดสินค้า - โปรสมาชิกครั้งแรก + ค่าโบว์ + ค่าส่ง + ค่าธรรมเนียมบัตรเครดิต
   app.get('/api/orders/summary', (req: Request, res: Response) => {
     const productTotal = Number(req.query.productTotal);
     if (!Number.isFinite(productTotal) || productTotal < 0) {
@@ -228,6 +228,7 @@ async function createApp() {
       express2h: req.query.express2h === 'true',
       paymentMethod: req.query.paymentMethod === 'credit_card' ? 'credit_card' : 'transfer',
       firstTimeMember: req.query.firstTimeMember === 'true',
+      bow: req.query.bow === 'true',
       orderAt: typeof req.query.orderAt === 'string' ? req.query.orderAt : undefined,
     });
 
