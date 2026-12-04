@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
 import { buildOrderReply, fillOrderReplyTemplate } from './orderReply.ts';
+import { normalizeSearchText, ScriptDatabase } from './scriptDb.ts';
 import {
   ORDER_SUMMARY_ASSUMPTIONS,
   PDF_SUPPLEMENTAL_SCRIPTS,
@@ -700,5 +701,80 @@ describe('remaining_to_free_shipping — เกณฑ์ส่งฟรีตา
         }
       }
     }
+  });
+});
+
+describe('normalizeSearchText — คำค้นไทยทนการพิมพ์', () => {
+  test('เลขไทย ๐-๙ เท่ากับเลขอาหรับ', () => {
+    assert.equal(normalizeSearchText('๑๒๙๐'), '1290');
+    assert.equal(normalizeSearchText('๐'), '0');
+    assert.equal(normalizeSearchText('1290'), '1290');
+  });
+
+  test('ตัดวรรณยุกต์/ทัณฑฆาต ทำให้คำที่วรรณยุกต์คลาดเคลื่อนเท่ากัน', () => {
+    assert.equal(normalizeSearchText('ค่าส่ง'), 'คาสง');
+    assert.equal(normalizeSearchText('ค้าส่ง'), 'คาสง');
+    assert.equal(normalizeSearchText('คาส่ง'), 'คาสง');
+  });
+
+  test('รวมหน่วยระยะทาง กม./ก.ม./กิโล/กิโลเมตร/km เป็น กม', () => {
+    for (const q of ['30 กม.', '30 ก.ม.', '30 กิโล', '30 กิโลเมตร', '30km', '30 KM']) {
+      assert.equal(normalizeSearchText(q), '30กม', q);
+    }
+  });
+
+  test('ตัดช่องว่างและตัวคั่น แต่ไม่แตะคำละติน/รหัส', () => {
+    assert.equal(normalizeSearchText('ค่าจัดส่ง : 0 บาท'), normalizeSearchText('ค่าจัดส่ง0บาท'));
+    assert.equal(normalizeSearchText('SA-048'), 'sa048');
+    assert.equal(normalizeSearchText('refund'), 'refund');
+  });
+});
+
+describe('queryScripts — ค้นคำไทยไม่มีวรรค/เลขไทย/หน่วยระยะทาง', () => {
+  const db = new ScriptDatabase();
+  const ids = (q: string): string[] =>
+    db.queryScripts({ q, limit: 500 }).scripts.map((s) => s.script_id);
+  const idSet = (q: string): string[] => [...ids(q)].sort();
+
+  test('วรรณยุกต์คลาดเคลื่อนได้ผลชุดเดียวกัน (ก่อน normalize ต้องเจอ)', () => {
+    const exact = idSet('ค่าจัดส่ง');
+    assert.ok(exact.length > 0, 'คำว่า ค่าจัดส่ง ต้องมีในคลัง');
+    assert.deepEqual(idSet('คาจัดส่ง'), exact);
+    assert.deepEqual(idSet('ค้าจัดส่ง'), exact);
+  });
+
+  test('คำไทยที่พิมพ์ติดกัน (ไม่มีวรรค) เจอเคสที่ข้อมูลมีช่องว่าง/จุดคั่น', () => {
+    const found = ids('ค่าจัดส่ง0บาท');
+    assert.ok(found.includes('SA-048'), `ได้: ${found.join(', ')}`);
+    // ต้องเป็นเซตย่อยของกรณีเว้นวรรค ไม่ใช่ผลเพี้ยนเพิ่มขึ้น
+    const spaced = new Set(ids('ค่าจัดส่ง 0 บาท'));
+    for (const id of found) assert.ok(spaced.has(id), `${id} ไม่อยู่ในผลของคำค้นแบบเว้นวรรค`);
+  });
+
+  test('เลขไทย ๐-๙ ให้ผลเท่ากับเลขอาหรับ', () => {
+    const arabic = idSet('1290');
+    assert.ok(arabic.length > 0, 'เลข 1290 ต้องมีในคลัง');
+    assert.deepEqual(idSet('๑๒๙๐'), arabic);
+  });
+
+  test('กม./กิโล/km ให้ผลชุดเดียวกัน', () => {
+    const km = idSet('30 กม');
+    assert.ok(km.length > 0, '30 กม. ต้องมีในคลัง');
+    assert.deepEqual(idSet('30 กิโล'), km);
+    assert.deepEqual(idSet('30 กิโลเมตร'), km);
+    // '30km' เป็นคำเดียว (ไม่มีวรรค) จึงเป็นการค้นวลีที่เข้มกว่า — ต้องเป็นเซตย่อยของ '30 กม' ไม่ใช่ผลเพี้ยนเพิ่ม
+    const glued = ids('30km');
+    assert.ok(glued.length > 0, '30km ต้องเจอบ้าง');
+    for (const id of glued) assert.ok(km.includes(id), `${id} ไม่อยู่ในผลของ 30 กม`);
+  });
+
+  test('คำละติน/รหัสสคริปต์ไม่เพี้ยน: SA-048 ต้องอยู่อันดับแรก', () => {
+    assert.equal(ids('SA-048')[0], 'SA-048');
+    assert.equal(ids('sa-048')[0], 'SA-048');
+    assert.equal(ids('SA048')[0], 'SA-048');
+  });
+
+  test('คำค้นที่ไม่มีในคลังยังคืน 0 รายการ (ไม่กลายเป็นค้นทั้งหมด)', () => {
+    assert.equal(db.queryScripts({ q: '۞۞' }).total, 0);
   });
 });

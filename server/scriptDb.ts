@@ -84,6 +84,30 @@ function splitCommaList(val: string | undefined): string[] {
     .filter(Boolean);
 }
 
+const THAI_DIGITS = /[\u0E50-\u0E59]/g;
+/** วรรณยุกต์ (่ ้ ๊ ๋), ไม้ไต่คู้ (็), ทัณฑฆาต (์) — ตัดออกเพื่อทนการพิมพ์ที่วรรณยุกต์คลาดเคลื่อน */
+const THAI_MARKS = /[\u0E47-\u0E4C]/g;
+const DISTANCE_UNIT = /(กิโลเมตร|กิโล|ก\.?\s*ม\.?|kms?)/g;
+/** ช่องว่าง + ตัวคั่นที่พบบ่อยในสคริปต์ ("ค่าจัดส่ง : 0 บาท") — ตัดออกเพื่อเทียบแบบติดกันได้ */
+const SPACING_AND_SEPARATORS = /[\s\u00A0\u200B:：=·|•\-–—]+/g;
+
+/**
+ * ทำข้อความให้เป็นรูปเดียวกันสำหรับการค้นหา (ใช้ทั้งฝั่งคำค้นและฝั่งข้อมูล):
+ * - เลขไทย ๐-๙ → เลขอาหรับ ("๑๒๙๐" = "1290")
+ * - ตัดวรรณยุกต์/ทัณฑฆาต ("ค้าส่ง" กับ "คาส่ง" เท่ากัน)
+ * - ตัดช่องว่างทั้งหมด (คำไทยที่พิมพ์ติดกันยังเจอ แม้ข้อมูลตัดบรรทัด)
+ * - รวมหน่วยระยะทาง กม./ก.ม./กิโล/กิโลเมตร/km → "กม"
+ * ตัวอักษรละตินและตัวเลขไม่ถูกแตะ (แค่ทำเป็นตัวเล็ก) จึงไม่ทำให้คำอังกฤษเพี้ยน
+ */
+export function normalizeSearchText(input: string): string {
+  return input
+    .toLowerCase()
+    .replace(THAI_DIGITS, (digit) => String(digit.charCodeAt(0) - 0x0e50))
+    .replace(THAI_MARKS, '')
+    .replace(SPACING_AND_SEPARATORS, '')
+    .replace(DISTANCE_UNIT, 'กม');
+}
+
 export class ScriptDatabase {
   private readonly csvPath: string;
   private readonly storeDir: string;
@@ -233,6 +257,9 @@ export class ScriptDatabase {
 
     if (q) {
       const tokens = q.split(/\s+/).filter(Boolean);
+      // รูป normalized ของแต่ละคำ — ถ้าคำนั้นตัดวรรณยุกต์แล้วกลายเป็นค่าว่าง ใช้คำเดิมแทน
+      const tokenNorms = tokens.map((t) => normalizeSearchText(t) || t);
+      const queryNorm = normalizeSearchText(q);
       const scored: Array<{ item: ScriptRecord; score: number }> = [];
 
       for (const item of filtered) {
@@ -243,20 +270,39 @@ export class ScriptDatabase {
         const kwLow = item.keywords.join(' ').toLowerCase();
         const noteLow = item.use_note.toLowerCase();
         const combined = `${idLow} ${catLow} ${scenLow} ${kwLow} ${scriptLow} ${noteLow}`;
+        // ข้อมูลแบบไม่มีช่องว่าง (คำไทยที่พิมพ์ติดกัน) และแบบ normalized (เลขไทย/วรรณยุกต์/หน่วยระยะทาง)
+        const combinedCompact = combined.replace(/\s+/g, '');
+        const combinedNorm = normalizeSearchText(combined);
 
-        const allTokensMatch = tokens.every((t) => combined.includes(t));
-        if (!allTokensMatch) continue;
+        const matchesToken = (rawToken: string, normToken: string): boolean =>
+          combined.includes(rawToken) ||
+          combinedCompact.includes(rawToken) ||
+          combinedNorm.includes(normToken);
+
+        if (!tokens.every((t, i) => matchesToken(t, tokenNorms[i]))) continue;
+
+        const idNorm = normalizeSearchText(item.script_id);
+        const kwNorm = normalizeSearchText(kwLow);
+        const scenNorm = normalizeSearchText(scenLow);
+        const catNorm = normalizeSearchText(catLow);
+        const scriptNorm = normalizeSearchText(scriptLow);
+        const noteNorm = normalizeSearchText(noteLow);
 
         let score = 0;
         if (idLow === q) score += 100;
+        else if (queryNorm && idNorm === queryNorm) score += 90;
         else if (idLow.includes(q)) score += 50;
 
-        for (const t of tokens) {
-          if (kwLow.includes(t)) score += 25;
-          if (scenLow.includes(t)) score += 20;
-          if (catLow.includes(t)) score += 15;
-          if (scriptLow.includes(t)) score += 10;
-          if (noteLow.includes(t)) score += 5;
+        for (let i = 0; i < tokens.length; i++) {
+          const t = tokens[i];
+          const tn = tokenNorms[i];
+          if (kwNorm.includes(tn)) score += 25;
+          if (scenNorm.includes(tn)) score += 20;
+          if (catNorm.includes(tn)) score += 15;
+          if (scriptNorm.includes(tn)) score += 10;
+          if (noteNorm.includes(tn)) score += 5;
+          // พิมพ์ตรงตามข้อมูลได้คะแนนนำเล็กน้อย เพื่อไม่ให้คำที่ต้อง normalize แซงของจริง
+          if (kwLow.includes(t) || scenLow.includes(t) || scriptLow.includes(t)) score += 3;
         }
 
         if (item.readiness === 'ใช้เป็นต้นแบบได้') score += 2;
