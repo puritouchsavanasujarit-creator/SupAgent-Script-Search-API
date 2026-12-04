@@ -220,8 +220,8 @@ export const ScriptWorkspace: React.FC<ScriptWorkspaceProps> = ({
           {/* Source Filter */}
           <div className="mt-4">
             <div className="text-xs font-medium text-slate-600">แหล่งที่มา</div>
-            <div className="mt-1.5 grid grid-cols-4 gap-1 rounded-lg bg-slate-100 p-1">
-              {(['ALL', 'CSV', 'PDF', 'CUSTOM'] as const).map((src) => (
+            <div className="mt-1.5 grid grid-cols-5 gap-1 rounded-lg bg-slate-100 p-1">
+              {(['ALL', 'CSV', 'PDF', 'CUSTOM', 'TEMPLATE'] as const).map((src) => (
                 <button
                   key={src}
                   type="button"
@@ -232,7 +232,7 @@ export const ScriptWorkspace: React.FC<ScriptWorkspaceProps> = ({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  {src === 'ALL' ? 'รวม' : src}
+                  {src === 'ALL' ? 'รวม' : src === 'TEMPLATE' ? 'TPL' : src}
                 </button>
               ))}
             </div>

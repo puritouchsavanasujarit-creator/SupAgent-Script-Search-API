@@ -8,6 +8,7 @@ import {
   calculateOrderSummary,
   calculateShippingQuote,
 } from './server/pdfData.ts';
+import { buildOrderReply } from './server/orderReply.ts';
 import { ScriptDatabase } from './server/scriptDb.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -232,7 +233,8 @@ async function createApp() {
       orderAt: typeof req.query.orderAt === 'string' ? req.query.orderAt : undefined,
     });
 
-    res.json(summary);
+    // เติมสคริปต์สรุปยอดพร้อมส่งจากคลังสคริปต์ (TPL-001 = PMF, TPL-002 = UB)
+    res.json({ ...summary, ...buildOrderReply(db, summary) });
   });
 
   // Brand Profiles (PMF & UB)

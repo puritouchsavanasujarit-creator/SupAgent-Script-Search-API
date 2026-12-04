@@ -12,7 +12,14 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import { calculateOrderSummary, calculateShippingQuote } from './pdfData.ts';
+import { buildOrderReply, fillOrderReplyTemplate } from './orderReply.ts';
+import {
+  ORDER_SUMMARY_ASSUMPTIONS,
+  PDF_SUPPLEMENTAL_SCRIPTS,
+  POLICY_VERSION,
+  calculateOrderSummary,
+  calculateShippingQuote,
+} from './pdfData.ts';
 
 type GoldenCase = {
   name: string;
@@ -515,5 +522,85 @@ describe('calculateOrderSummary — สรุปยอดชำระ', () => {
         }
       }
     }
+  });
+});
+
+describe('buildOrderReply — สคริปต์สรุปยอดพร้อมส่ง + policy_version/assumptions', () => {
+  // ใช้เทมเพลตจริงจากคลัง (ไม่แตะ data/ ที่อาจมี override ในเครื่อง)
+  const templates = new Map(PDF_SUPPLEMENTAL_SCRIPTS.map((s) => [s.script_id, s]));
+  const stubDb = { getScriptById: (id: string) => templates.get(id) };
+
+  test('คลังสคริปต์มีเทมเพลตสรุปยอดของทั้งสองแบรนด์', () => {
+    for (const id of ['TPL-001', 'TPL-002']) {
+      const tpl = templates.get(id);
+      assert.ok(tpl, `ไม่พบเทมเพลต ${id}`);
+      assert.equal(tpl.source, 'TEMPLATE');
+      assert.match(tpl.script, /\{\{total\}\}/);
+    }
+  });
+
+  test('PMF: เติมยอดจริงและตัดบรรทัดส่วนลด/ค่าส่งตามเคส', () => {
+    const summary = calculateOrderSummary({
+      brand: 'PMF',
+      productTotal: 1500,
+      distanceKm: 5,
+      firstTimeMember: true,
+    });
+    const reply = buildOrderReply(stubDb, summary);
+
+    assert.equal(reply.reply_template_id, 'TPL-001');
+    assert.ok(reply.reply_script);
+    assert.match(reply.reply_script, /ยอดสินค้า 1,500 บาท/);
+    assert.match(reply.reply_script, /ส่วนลดสมาชิกครั้งแรก 100 บาท/);
+    assert.match(reply.reply_script, /ค่าจัดส่ง 0 บาท \(ส่งฟรี\)/);
+    assert.match(reply.reply_script, /ยอดชำระรวม 1,400 บาท/);
+    assert.match(reply.reply_script, /2\.30 - 3 ชั่วโมง/);
+    assert.match(reply.reply_script, new RegExp(POLICY_VERSION.replace(/\./g, '\\.')));
+    assert.doesNotMatch(reply.reply_script, /\{\{/);
+    assert.doesNotMatch(reply.reply_script, /โบว์สี/);
+    assert.doesNotMatch(reply.reply_script, /ค่าธรรมเนียมบัตร/);
+  });
+
+  test('UB: โบว์ 150 + ค่าธรรมเนียมบัตร 3% เข้าไปในข้อความพร้อมยอดรวมถูกต้อง', () => {
+    const summary = calculateOrderSummary({
+      brand: 'UB',
+      productTotal: 1150,
+      distanceKm: 35,
+      paymentMethod: 'credit_card',
+      bow: true,
+    });
+    const reply = buildOrderReply(stubDb, summary);
+
+    assert.equal(reply.reply_template_id, 'TPL-002');
+    assert.ok(reply.reply_script);
+    assert.match(reply.reply_script, /โบว์สี 150 บาท/);
+    assert.match(reply.reply_script, /ค่าธรรมเนียมบัตรเครดิต 3% = 34\.5 บาท/);
+    assert.match(reply.reply_script, /ค่าจัดส่ง 200 บาท/);
+    assert.match(reply.reply_script, /ยอดชำระรวม 1,534\.5 บาท/);
+    assert.doesNotMatch(reply.reply_script, /\{\{/);
+  });
+
+  test('ไม่พบเทมเพลต → คืน null โดยไม่ทำให้ยอดหาย', () => {
+    const summary = calculateOrderSummary({ brand: 'PMF', productTotal: 1000, distanceKm: 5 });
+    const reply = buildOrderReply({ getScriptById: () => undefined }, summary);
+
+    assert.deepEqual(reply, { reply_script: null, reply_template_id: null });
+  });
+
+  test('ช่องที่พิมพ์ผิดในเทมเพลตถูกคงไว้ ไม่กลืนหาย', () => {
+    const summary = calculateOrderSummary({ brand: 'PMF', productTotal: 1000, distanceKm: 5 });
+    assert.equal(fillOrderReplyTemplate('ทดสอบ {{unknown_field}} ค่ะ', summary), 'ทดสอบ {{unknown_field}} ค่ะ');
+  });
+
+  test('policy_version + assumptions ติดมากับทุกผลลัพธ์ของ calculateOrderSummary', () => {
+    const summary = calculateOrderSummary({ brand: 'UB', productTotal: 990, distanceKm: 5 });
+
+    assert.equal(summary.policy_version, POLICY_VERSION);
+    assert.match(summary.policy_version, /^\d{4}\.\d{2}\.\d{2}$/);
+    assert.deepEqual(summary.assumptions, ORDER_SUMMARY_ASSUMPTIONS);
+    const text = summary.assumptions.join(' | ');
+    assert.match(text, /ค่าธรรมเนียมบัตรเครดิต 3%/);
+    assert.match(text, /เกณฑ์ส่งฟรี/);
+    assert.match(text, /การ์ดอวยพรฟรี/);
   });
 });

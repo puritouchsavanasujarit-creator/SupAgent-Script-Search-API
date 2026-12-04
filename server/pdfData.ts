@@ -223,6 +223,43 @@ export const HOSPITAL_RULES: HospitalRule[] = [
 ];
 
 export const PDF_SUPPLEMENTAL_SCRIPTS: ScriptRecord[] = [
+  // ── เทมเพลตสรุปยอด: ใช้โดย /api/orders/summary (เติมค่าจริงใน server/orderReply.ts) ──
+  {
+    script_id: 'TPL-001',
+    category: 'สรุปยอดและยืนยันคำสั่งซื้อ',
+    scenario: 'เทมเพลตสรุปยอดอัตโนมัติ (PMF)',
+    script:
+      'ทางร้านขอสรุปยอดนะคะ\nยอดสินค้า {{product_total}} บาท\n{{discount_line}}\n{{bow_line}}\n{{shipping_line}}\n{{fee_line}}\nยอดชำระรวม {{total}} บาท\nระยะเวลาจัดส่ง: {{eta}}\nยอดนี้คิดตามนโยบายราคาและค่าจัดส่ง เวอร์ชัน {{policy_version}} ค่ะ หากต้องการปรับรายการแจ้งแอดมินได้เลยนะคะ',
+    keywords: ['สรุปยอด', 'เทมเพลต', 'ยอดชำระ', 'อัตโนมัติ'],
+    secondary_categories: ['การชำระเงินและคืนเงิน'],
+    content_type: 'เทมเพลตข้อความ/เติมค่าอัตโนมัติ',
+    readiness: 'ต้องตรวจสอบข้อมูลปัจจุบันก่อนส่ง',
+    use_note:
+      'ใช้โดย GET /api/orders/summary (brand=PMF) — แก้ถ้อยคำได้ด้วย PATCH /api/scripts/TPL-001 โดยคง {{...}} ไว้',
+    occurrences: 1,
+    source_dates: 'App Template',
+    source_lines: 'Order Summary Template',
+    brand: 'PMF',
+    source: 'TEMPLATE',
+  },
+  {
+    script_id: 'TPL-002',
+    category: 'สรุปยอดและยืนยันคำสั่งซื้อ',
+    scenario: 'เทมเพลตสรุปยอดอัตโนมัติ (UB)',
+    script:
+      'แอดขอสรุปยอดให้นะคะ\nยอดสินค้า {{product_total}} บาท\n{{discount_line}}\n{{bow_line}}\n{{shipping_line}}\n{{fee_line}}\nยอดชำระรวม {{total}} บาท\nระยะเวลาจัดส่ง: {{eta}}\nยอดนี้คิดตามนโยบายราคาและค่าจัดส่ง เวอร์ชัน {{policy_version}} ค่ะ สะดวกยืนยันรายการแล้วแจ้งแอดมินได้เลยนะคะ',
+    keywords: ['สรุปยอด', 'เทมเพลต', 'ยอดชำระ', 'อัตโนมัติ', 'ปิ่นโต'],
+    secondary_categories: ['การชำระเงินและคืนเงิน'],
+    content_type: 'เทมเพลตข้อความ/เติมค่าอัตโนมัติ',
+    readiness: 'ต้องตรวจสอบข้อมูลปัจจุบันก่อนส่ง',
+    use_note:
+      'ใช้โดย GET /api/orders/summary (brand=UB) — แก้ถ้อยคำได้ด้วย PATCH /api/scripts/TPL-002 โดยคง {{...}} ไว้',
+    occurrences: 1,
+    source_dates: 'App Template',
+    source_lines: 'Order Summary Template',
+    brand: 'UB',
+    source: 'TEMPLATE',
+  },
   {
     script_id: 'PDF-001',
     category: 'แนะนำสินค้าและขายเพิ่ม (Upsell)',
@@ -749,6 +786,25 @@ export function calculateShippingQuote(params: {
   };
 }
 
+/**
+ * เวอร์ชันของชุดกฎที่ใช้คำนวณยอด/ค่าส่ง — ขยับเมื่อนโยบายในเอกสารต้นทางเปลี่ยน
+ * (ที่มาของกฎ: public/assets/aistudio/ ฉบับที่ใช้อยู่ในวันที่นี้)
+ */
+export const POLICY_VERSION = '2026.12.04';
+
+/**
+ * ข้อตกลงที่เอกสารต้นทางไม่ได้เขียนไว้ตรง ๆ — คืนออกมาใน /api/orders/summary
+ * เพื่อให้ผู้ใช้ API ตรวจสอบได้ว่ายอดไหนอิงการตีความใด
+ */
+export const ORDER_SUMMARY_ASSUMPTIONS: string[] = [
+  'ค่าธรรมเนียมบัตรเครดิต 3% ของ UB คิดจากยอดสินค้าหลังหักส่วนลด ไม่รวมค่าจัดส่ง (ตามตัวอย่าง 1,150 + 34.50 + 200 = 1,384.5)',
+  'เกณฑ์ส่งฟรีคิดจากยอดสินค้าก่อนหักส่วนลดสมาชิก (เอกสารเขียนว่า "ยอดสั่งซื้อ")',
+  'ค่าโบว์สีของ UB 150 บาท/ออเดอร์ ไม่นับเป็นยอดสินค้า จึงไม่กระทบเกณฑ์ส่งฟรีและไม่ถูกคิดค่าธรรมเนียมบัตร',
+  'การ์ดอวยพรฟรีทุกแบรนด์ ไม่มีค่าใช้จ่ายเพิ่ม จึงไม่แสดงเป็นบรรทัดในสรุปยอด',
+  'รอบเวลา 16:30–18:00 เลื่อนเป็นเช้าวันถัดไป 11:00 น. และ 18:00 ขึ้นไปเป็น 10:00–10:30 น. (ตีความจากเอกสาร ไม่ได้ระบุเป็นตาราง)',
+  'UB ระยะ 40.1–60 กม. ที่ขอส่งภายในวัน คิด 400 บาท (เอกสารระบุตัวอย่างเฉพาะช่วงไม่เกิน 40 กม.)',
+];
+
 export interface OrderSummary {
   brand: 'PMF' | 'UB';
   payment_method: 'transfer' | 'credit_card';
@@ -762,11 +818,16 @@ export interface OrderSummary {
   free_shipping_applied: boolean;
   estimated_eta: string;
   breakdown: string[];
+  policy_version: string;
+  assumptions: string[];
 }
 
 const round2 = (value: number): number => Math.round((value + Number.EPSILON) * 100) / 100;
 const money = (value: number): string =>
   value.toLocaleString('th-TH', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+
+/** ฟอร์แมตจำนวนเงินแบบเดียวกับ breakdown — ใช้กับสคริปต์สรุปยอดที่ส่งลูกค้า */
+export const formatBaht = money;
 
 /**
  * โปรสมาชิกครั้งแรกตามเอกสารต้นทาง (คิดจากยอดสินค้า ไม่รวมค่าจัดส่ง)
@@ -863,5 +924,7 @@ export function calculateOrderSummary(params: {
     free_shipping_applied: quote.free_shipping_applied,
     estimated_eta: quote.estimated_eta,
     breakdown,
+    policy_version: POLICY_VERSION,
+    assumptions: [...ORDER_SUMMARY_ASSUMPTIONS],
   };
 }

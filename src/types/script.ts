@@ -2,7 +2,7 @@ export type ScriptReadiness =
   | 'ใช้เป็นต้นแบบได้'
   | 'ต้องตรวจสอบข้อมูลปัจจุบันก่อนส่ง';
 
-export type ScriptSource = 'CSV' | 'PDF' | 'CUSTOM';
+export type ScriptSource = 'CSV' | 'PDF' | 'CUSTOM' | 'TEMPLATE';
 
 export type BrandTag = 'PMF' | 'UB' | 'PMF & UB';
 

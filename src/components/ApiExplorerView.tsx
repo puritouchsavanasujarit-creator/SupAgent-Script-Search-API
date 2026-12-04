@@ -18,7 +18,7 @@ const ENDPOINTS: EndpointSpec[] = [
     path: '/api/scripts',
     title: 'ค้นหาและกรอง Script ทั้งหมด',
     description:
-      'รองรับพารามิเตอร์ q (คำค้นหาภาษาไทย/อังกฤษ), category, readiness, brand (PMF/UB), source (CSV/PDF/CUSTOM), limit, offset',
+      'รองรับพารามิเตอร์ q (คำค้นหาภาษาไทย/อังกฤษ), category, readiness, brand (PMF/UB), source (CSV/PDF/CUSTOM/TEMPLATE), limit, offset',
     defaultQuery: '?q=โรงพยาบาล&limit=5',
   },
   {
