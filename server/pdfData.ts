@@ -816,6 +816,10 @@ export interface OrderSummary {
   credit_card_fee: number;
   total: number;
   free_shipping_applied: boolean;
+  /** เกณฑ์ยอดส่งฟรีที่ใช้กับช่วงระยะทางนี้ — null = ช่วงนี้ไม่มีเกณฑ์ (จ่ายค่าส่งทุกกรณี) */
+  free_shipping_threshold: number | null;
+  /** อีกกี่บาทถึงเกณฑ์ส่งฟรี (0 = ถึงเกณฑ์แล้ว) — null = ไม่มีเกณฑ์ให้ไปถึง */
+  remaining_to_free_shipping: number | null;
   estimated_eta: string;
   breakdown: string[];
   policy_version: string;
@@ -828,6 +832,52 @@ const money = (value: number): string =>
 
 /** ฟอร์แมตจำนวนเงินแบบเดียวกับ breakdown — ใช้กับสคริปต์สรุปยอดที่ส่งลูกค้า */
 export const formatBaht = money;
+
+export interface FreeShippingProgress {
+  free_shipping_threshold: number | null;
+  remaining_to_free_shipping: number | null;
+}
+
+/**
+ * เกณฑ์ส่งฟรีตามแบรนด์และช่วงระยะทาง (อิงเงื่อนไขเดียวกับ calculateShippingQuote):
+ * - PMF 1–10 กม. ครบ 1,500 บาท · 11–25 กม. ครบ 4,000 บาท
+ * - PMF 26–60 กม. ครบ 4,000 บาท ฟรีเฉพาะค่าส่งพื้นฐาน 159 บาท แต่ยังเก็บส่วนเกินกิโลเมตร
+ *   → ไม่มีทางได้ส่งฟรีเต็มจำนวน จึงไม่นับเป็นเกณฑ์
+ * - PMF เกิน 60 กม. และ UB เกิน 30 กม. คิดตามอัตราต่อชิ้น ไม่มีเกณฑ์ส่งฟรี
+ * - UB ไม่เกิน 30 กม. ส่งฟรีอยู่แล้วโดยไม่ขึ้นกับยอด (ด่วน 2 ชม. เป็นค่าบริการเสริมที่ยกเว้นไม่ได้)
+ * เกณฑ์ทั้งหมดคิดจากยอดสินค้าก่อนหักส่วนลด และไม่รวมค่าโบว์
+ */
+export function resolveFreeShippingProgress(params: {
+  brand: 'PMF' | 'UB';
+  distanceKm: number;
+  productTotal: number;
+  express2h?: boolean;
+}): FreeShippingProgress {
+  const distance = Math.max(0, Number.isFinite(params.distanceKm) ? params.distanceKm : 0);
+  const productTotal = Math.max(
+    0,
+    Number.isFinite(params.productTotal) ? params.productTotal : 0,
+  );
+  const noThreshold: FreeShippingProgress = {
+    free_shipping_threshold: null,
+    remaining_to_free_shipping: null,
+  };
+
+  if (params.brand === 'UB') {
+    if (distance <= 30 && params.express2h !== true) {
+      return { free_shipping_threshold: null, remaining_to_free_shipping: 0 };
+    }
+    return noThreshold;
+  }
+
+  const threshold = distance <= 10 ? 1500 : distance <= 25 ? 4000 : null;
+  if (threshold === null) return noThreshold;
+
+  return {
+    free_shipping_threshold: threshold,
+    remaining_to_free_shipping: round2(Math.max(0, threshold - productTotal)),
+  };
+}
 
 /**
  * โปรสมาชิกครั้งแรกตามเอกสารต้นทาง (คิดจากยอดสินค้า ไม่รวมค่าจัดส่ง)
@@ -889,6 +939,14 @@ export function calculateOrderSummary(params: {
     paymentMethod === 'credit_card' && brand === 'UB' ? round2(discountedProductTotal * 0.03) : 0;
   const total = round2(discountedProductTotal + bowFee + quote.shipping_fee + creditCardFee);
 
+  // อีกกี่บาทถึงเกณฑ์ส่งฟรี — คิดจากยอดสินค้าก่อนหักส่วนลด (เกณฑ์เดียวกับที่ quote ใช้)
+  const freeShipping = resolveFreeShippingProgress({
+    brand,
+    distanceKm: params.distanceKm,
+    productTotal,
+    express2h: params.express2h,
+  });
+
   const breakdown: string[] = [`ยอดสินค้า ${money(productTotal)} บาท`];
   if (discount > 0) {
     breakdown.push(`ส่วนลดสมาชิกครั้งแรก ${money(discount)} บาท`);
@@ -922,6 +980,8 @@ export function calculateOrderSummary(params: {
     credit_card_fee: creditCardFee,
     total,
     free_shipping_applied: quote.free_shipping_applied,
+    free_shipping_threshold: freeShipping.free_shipping_threshold,
+    remaining_to_free_shipping: freeShipping.remaining_to_free_shipping,
     estimated_eta: quote.estimated_eta,
     breakdown,
     policy_version: POLICY_VERSION,

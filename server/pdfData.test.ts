@@ -604,3 +604,101 @@ describe('buildOrderReply — สคริปต์สรุปยอดพร�
     assert.match(text, /การ์ดอวยพรฟรี/);
   });
 });
+
+describe('remaining_to_free_shipping — เกณฑ์ส่งฟรีตามแบรนด์/ช่วงระยะทาง', () => {
+  test('PMF 1–10 กม. เกณฑ์ 1,500: 1,000 → อีก 500 / 1,499.5 → อีก 0.5 / 1,500 → 0', () => {
+    const cases: Array<[number, number]> = [
+      [1000, 500],
+      [1499.5, 0.5],
+      [1500, 0],
+      [2000, 0],
+    ];
+    for (const [productTotal, expected] of cases) {
+      const summary = calculateOrderSummary({ brand: 'PMF', productTotal, distanceKm: 5 });
+      assert.equal(summary.free_shipping_threshold, 1500, `ยอด ${productTotal}`);
+      assert.equal(summary.remaining_to_free_shipping, expected, `ยอด ${productTotal}`);
+    }
+  });
+
+  test('PMF 11–25 กม. เกณฑ์ 4,000: 3,500 → อีก 500 / 3,999 → อีก 1 / 4,000 → 0', () => {
+    const cases: Array<[number, number]> = [
+      [3500, 500],
+      [3999, 1],
+      [4000, 0],
+    ];
+    for (const [productTotal, expected] of cases) {
+      const summary = calculateOrderSummary({ brand: 'PMF', productTotal, distanceKm: 20 });
+      assert.equal(summary.free_shipping_threshold, 4000, `ยอด ${productTotal}`);
+      assert.equal(summary.remaining_to_free_shipping, expected, `ยอด ${productTotal}`);
+    }
+  });
+
+  test('PMF 26–60 กม. ครบ 4,000 ฟรีเฉพาะค่าส่งพื้นฐาน ยังเก็บส่วนเกิน กม. → ไม่มีเกณฑ์ให้ไปถึง', () => {
+    for (const productTotal of [1000, 4000, 9000]) {
+      const summary = calculateOrderSummary({ brand: 'PMF', productTotal, distanceKm: 30 });
+      assert.equal(summary.free_shipping_threshold, null, `ยอด ${productTotal}`);
+      assert.equal(summary.remaining_to_free_shipping, null, `ยอด ${productTotal}`);
+    }
+  });
+
+  test('PMF เกิน 60 กม. (คิดต่อชิ้น) ไม่มีเกณฑ์ส่งฟรี', () => {
+    const summary = calculateOrderSummary({ brand: 'PMF', productTotal: 5000, distanceKm: 100, quantity: 2 });
+    assert.equal(summary.free_shipping_threshold, null);
+    assert.equal(summary.remaining_to_free_shipping, null);
+  });
+
+  test('UB ไม่เกิน 30 กม. ส่งฟรีอยู่แล้ว → remaining 0 โดยไม่มีเกณฑ์ค้ำยอด', () => {
+    const summary = calculateOrderSummary({ brand: 'UB', productTotal: 300, distanceKm: 5 });
+    assert.equal(summary.free_shipping_threshold, null);
+    assert.equal(summary.remaining_to_free_shipping, 0);
+  });
+
+  test('UB ด่วน 2 ชม. และ UB เกิน 30 กม. ไม่มีเกณฑ์ส่งฟรี', () => {
+    const express = calculateOrderSummary({
+      brand: 'UB',
+      productTotal: 5000,
+      distanceKm: 5,
+      express2h: true,
+    });
+    assert.equal(express.free_shipping_threshold, null);
+    assert.equal(express.remaining_to_free_shipping, null);
+
+    for (const distanceKm of [35, 50, 100]) {
+      const far = calculateOrderSummary({ brand: 'UB', productTotal: 5000, distanceKm });
+      assert.equal(far.free_shipping_threshold, null, `${distanceKm} กม.`);
+      assert.equal(far.remaining_to_free_shipping, null, `${distanceKm} กม.`);
+    }
+  });
+
+  test('นับจากยอดสินค้าก่อนหักส่วนลด และไม่นับค่าโบว์', () => {
+    // PMF 1,200 ได้ส่วนลด 50 → ยอดจ่าย 1,150 แต่เกณฑ์ยังนับ 1,200 จึงขาดอีก 300
+    const discounted = calculateOrderSummary({
+      brand: 'PMF',
+      productTotal: 1200,
+      distanceKm: 5,
+      firstTimeMember: true,
+    });
+    assert.equal(discounted.first_time_member_discount, 50);
+    assert.equal(discounted.discounted_product_total, 1150);
+    assert.equal(discounted.remaining_to_free_shipping, 300);
+
+    // UB ส่งฟรีอยู่แล้ว ค่าโบว์ไม่เปลี่ยนสถานะ
+    const withBow = calculateOrderSummary({ brand: 'UB', productTotal: 990, distanceKm: 5, bow: true });
+    assert.equal(withBow.remaining_to_free_shipping, 0);
+    assert.equal(withBow.total, 1140);
+  });
+
+  test('สอดคล้องกับค่าส่งจริง: ถึงเกณฑ์เมื่อไร ค่าส่งต้องเป็น 0 (เฉพาะช่วงที่มีเกณฑ์)', () => {
+    for (const distanceKm of [3, 10, 15, 20, 25]) {
+      for (const productTotal of [0, 1400, 1500, 1599, 3999, 4000, 4500]) {
+        const summary = calculateOrderSummary({ brand: 'PMF', productTotal, distanceKm });
+        if (summary.remaining_to_free_shipping === 0 && summary.free_shipping_threshold !== null) {
+          assert.equal(summary.shipping_fee, 0, `${distanceKm} กม. ยอด ${productTotal}`);
+        }
+        if (summary.remaining_to_free_shipping !== null) {
+          assert.ok(summary.remaining_to_free_shipping >= 0);
+        }
+      }
+    }
+  });
+});
