@@ -832,12 +832,10 @@ export function calculateOrderSummary(params: {
   if (discount > 0) {
     breakdown.push(`ส่วนลดสมาชิกครั้งแรก ${money(discount)} บาท`);
   }
+  // พิมพ์เฉพาะรายการที่มียอดเงินจริง (การ์ดอวยพรฟรี และโบว์ PMF ที่ไม่มีค่าใช้จ่าย จึงไม่ลง breakdown)
   if (bowFee > 0) {
     breakdown.push(`โบว์สี ${money(bowFee)} บาท`);
-  } else if (params.bow === true) {
-    breakdown.push('โบว์สี 0 บาท (PMF ไม่มีค่าใช้จ่ายเพิ่ม)');
   }
-  breakdown.push('การ์ดอวยพร 0 บาท (ฟรี)');
   if (paymentMethod === 'credit_card') {
     breakdown.push(
       creditCardFee > 0

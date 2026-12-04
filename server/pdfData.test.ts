@@ -439,7 +439,6 @@ describe('calculateOrderSummary — สรุปยอดชำระ', () => {
     assert.equal(summary.shipping_fee, 0);
     assert.equal(summary.total, 1140);
     assert.match(summary.breakdown.join(' | '), /โบว์สี 150 บาท/);
-    assert.match(summary.breakdown.join(' | '), /การ์ดอวยพร 0 บาท \(ฟรี\)/);
   });
 
   test('PMF ขอโบว์ได้แต่ไม่มีค่าใช้จ่ายเพิ่ม (เอกสาร UB เท่านั้นที่ +150)', () => {
@@ -447,7 +446,8 @@ describe('calculateOrderSummary — สรุปยอดชำระ', () => {
 
     assert.equal(summary.bow_fee, 0);
     assert.equal(summary.total, 1000 + summary.shipping_fee);
-    assert.match(summary.breakdown.join(' | '), /โบว์สี 0 บาท/);
+    // ไม่มีค่าใช้จ่ายเพิ่ม → ไม่มีบรรทัดโบว์ในสรุปยอด
+    assert.doesNotMatch(summary.breakdown.join(' | '), /โบว์สี/);
   });
 
   test('ไม่ขอโบว์ → bow_fee 0 และยอดรวมเท่าเดิม', () => {
@@ -456,6 +456,7 @@ describe('calculateOrderSummary — สรุปยอดชำระ', () => {
     assert.equal(summary.bow_fee, 0);
     assert.equal(summary.total, 990);
     assert.doesNotMatch(summary.breakdown.join(' | '), /โบว์สี/);
+    assert.doesNotMatch(summary.breakdown.join(' | '), /การ์ดอวยพร/);
   });
 
   test('ค่าโบว์ไม่ถูกคิดค่าธรรมเนียมบัตร 3% และไม่ถูกหักส่วนลดสมาชิก', () => {
